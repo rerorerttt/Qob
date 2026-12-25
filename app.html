@@ -92,47 +92,89 @@
       window.__ENVIRONMENT__ = 'production';
     </script>
     <script>
-      // Patch the full-player cover source at runtime, avoiding a rewrite of the 7.6 MB vendor bundle.
-      (async () => {
-        try {
-          const response = await fetch("/bundle.js", { cache: "no-store" });
-          if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
-          let source = await response.text();
-          const original = 'covers:[P.release.image?.large??""]';
-          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"").replace(/_(?:600|800|1200)(?=\\.(?:jpe?g|png|webp)$)/i,"_org")]';
-          if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
-          source = source.replace(original, patched);
-          const script = document.createElement("script");
-          const objectUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-          script.src = objectUrl;
-          script.onload = () => URL.revokeObjectURL(objectUrl);
-          script.onerror = () => { URL.revokeObjectURL(objectUrl); console.error("[Qobuz artwork] Patched bundle failed to load"); };
-          document.body.appendChild(script);
+      // Resolve the largest real Qobuz artwork file for the expanded album cover.
+      (() => {
+        const selector = ".FullPlayer__cover .Cover__item";
+        const cache = new Map();
 
-          const selector = ".FullPlayer__cover .Cover__item";
-          const applyFallback = node => {
-            if (!node || !node.matches(selector)) return;
-            const originalUrl = window.__qobuzOriginalFullCover;
-            const css = node.style.backgroundImage;
-            if (!originalUrl || !css || node.dataset.qobuzOrgFallback === originalUrl) return;
-            const orgUrl = originalUrl.replace(/_(?:600|800|1200)(?=\.(?:jpe?g|png|webp)$)/i, "_org");
-            if (orgUrl !== originalUrl) {
-              node.style.backgroundImage = 'url("' + orgUrl + '"), url("' + originalUrl + '")';
-              node.dataset.qobuzOrgFallback = originalUrl;
-            }
-          };
-          const observer = new MutationObserver(records => records.forEach(record => {
-            if (record.type === "attributes") applyFallback(record.target);
-            else record.addedNodes.forEach(root => {
-              if (root.nodeType !== 1) return;
-              applyFallback(root);
-              root.querySelectorAll?.(selector).forEach(applyFallback);
-            });
-          }));
-          observer.observe(document.documentElement, { subtree:true, childList:true, attributes:true, attributeFilter:["style"] });
-        } catch (error) {
-          console.error("[Qobuz artwork] Runtime patch failed", error);
+        function getCandidates(url) {
+          const match = url.match(/_\\d+(?=\\.[a-z0-9]+(?:[?#]|$))/i);
+          if (!match) return [];
+          const make = size => url.replace(/_\\d+(?=\\.[a-z0-9]+(?:[?#]|$))/i, "_" + size);
+          return [
+            { url: make("org"), priority: 3 },
+            { url: make("max"), priority: 2 },
+            { url: make("600"), priority: 1 },
+            { url, priority: 0 }
+          ];
         }
+
+        function inspect(candidate) {
+          return new Promise(resolve => {
+            const image = new Image();
+            image.onload = () => resolve({
+              url: candidate.url,
+              width: image.naturalWidth || 0,
+              height: image.naturalHeight || 0,
+              priority: candidate.priority
+            });
+            image.onerror = () => resolve(null);
+            image.src = candidate.url;
+          });
+        }
+
+        function bestImage(originalUrl) {
+          if (cache.has(originalUrl)) return cache.get(originalUrl);
+          const promise = (async () => {
+            const candidates = getCandidates(originalUrl);
+            if (!candidates.length) return null;
+            const results = await Promise.all(candidates.map(inspect));
+            return results.filter(Boolean).sort((a, b) =>
+              (b.width * b.height - a.width * a.height) || (b.priority - a.priority)
+            )[0] || null;
+          })();
+          cache.set(originalUrl, promise);
+          return promise;
+        }
+
+        function apply(node) {
+          if (!node || !node.matches(selector)) return;
+          const css = node.style.backgroundImage || "";
+          const match = css.match(/url\\((?:"([^"]+)"|'([^']+)'|([^)]*))\\)/i);
+          if (!match) return;
+          const originalUrl = (match[1] || match[2] || match[3] || "").trim();
+          if (!originalUrl || node.dataset.qobuzArtworkSource === originalUrl) return;
+          if (!/_\\d+(?=\\.[a-z0-9]+(?:[?#]|$))/i.test(originalUrl)) return;
+
+          node.dataset.qobuzArtworkSource = originalUrl;
+          bestImage(originalUrl).then(result => {
+            if (!result || !node.isConnected) return;
+            if (node.dataset.qobuzArtworkSource !== originalUrl) return;
+            const current = node.style.backgroundImage || "";
+            if (!current.includes(originalUrl) && !current.includes(result.url)) return;
+            node.style.backgroundImage = 'url("' + result.url + '")';
+            node.dataset.qobuzArtworkResolved = result.width + "x" + result.height;
+            console.info("[Qobuz artwork] Selected " + result.width + "x" + result.height, result.url);
+          }).catch(error => console.warn("[Qobuz artwork] Resolution check failed", error));
+        }
+
+        function scan(root) {
+          if (!root || root.nodeType !== 1) return;
+          apply(root);
+          root.querySelectorAll(selector).forEach(apply);
+        }
+
+        const observer = new MutationObserver(records => records.forEach(record => {
+          if (record.type === "attributes") apply(record.target);
+          else record.addedNodes.forEach(scan);
+        }));
+        observer.observe(document.documentElement, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["style"]
+        });
+        document.querySelectorAll(selector).forEach(apply);
       })();
     </script>
 
