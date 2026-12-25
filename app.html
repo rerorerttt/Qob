@@ -95,7 +95,7 @@
       // Load the highest available Qobuz artwork only for the expanded full-player cover.
       (() => {
         const upgradeCover = (node) => {
-          if (!node || !node.matches || !node.matches("#fullplayer .FullPlayer__cover .Cover__item")) return;
+          if (!node || !node.matches || !node.matches(".FullPlayer__cover .Cover__item")) return;
           const bg = node.style.backgroundImage || getComputedStyle(node).backgroundImage;
           const match = bg && bg.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
           if (!match) return;
@@ -123,7 +123,7 @@
         const scan = (root) => {
           if (root.nodeType !== 1) return;
           upgradeCover(root);
-          root.querySelectorAll?.("#fullplayer .FullPlayer__cover .Cover__item").forEach(upgradeCover);
+          root.querySelectorAll?.(".FullPlayer__cover .Cover__item").forEach(upgradeCover);
         };
         const observer = new MutationObserver((records) => {
           for (const record of records) {
