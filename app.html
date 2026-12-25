@@ -91,6 +91,49 @@
     <script>
       window.__ENVIRONMENT__ = 'production';
     </script>
+    <script>
+      // Load the highest available Qobuz artwork only for the expanded full-player cover.
+      (() => {
+        const upgradeCover = (node) => {
+          if (!node || !node.matches || !node.matches("#fullplayer .FullPlayer__cover .Cover__item")) return;
+          const bg = node.style.backgroundImage || getComputedStyle(node).backgroundImage;
+          const match = bg && bg.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
+          if (!match) return;
+          const source = match[1];
+          if (!/static\.qobuz\.com\/images\/covers\//i.test(source)) return;
+          if (node.dataset.qobuzCoverSource === source) return;
+          node.dataset.qobuzCoverSource = source;
+          const original = source.replace(/_(?:\d+|max|org)(?=\.[a-z0-9]+(?:[?#]|$))/i, "_org");
+          const maximum = source.replace(/_(?:\d+|max|org)(?=\.[a-z0-9]+(?:[?#]|$))/i, "_max");
+          const candidates = [...new Set([original, maximum, source])];
+          const tryNext = (index) => {
+            if (index >= candidates.length) return;
+            const probe = new Image();
+            probe.onload = () => {
+              if (node.isConnected && node.dataset.qobuzCoverSource === source) {
+                node.style.backgroundImage = 'url("' + candidates[index] + '")';
+                node.dataset.qobuzCoverApplied = candidates[index];
+              }
+            };
+            probe.onerror = () => tryNext(index + 1);
+            probe.src = candidates[index];
+          };
+          tryNext(0);
+        };
+        const scan = (root) => {
+          if (root.nodeType !== 1) return;
+          upgradeCover(root);
+          root.querySelectorAll?.("#fullplayer .FullPlayer__cover .Cover__item").forEach(upgradeCover);
+        };
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            if (record.type === "attributes") scan(record.target);
+            else record.addedNodes.forEach(scan);
+          }
+        });
+        observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, attributeFilter:["style","class"]});
+      })();
+    </script>
     <script src="/bundle.js"></script>
   </body>
 </html>
