@@ -92,21 +92,25 @@
       window.__ENVIRONMENT__ = 'production';
     </script>
     <script>
-      // Resolve the best available Qobuz artwork for the expanded full-player cover.
+      // Resolve the highest-resolution Qobuz artwork for the expanded full-player cover.
       (() => {
         const selector = ".FullPlayer__cover .Cover__item";
         const pending = new WeakMap();
 
-        const getCandidates = (source) => {
+        const getCandidates = source => {
           try {
             const original = new URL(source);
-            if (!/static\\.qobuz\\.com$/i.test(original.hostname) ||
-                !/\\/images\\/covers\\//i.test(original.pathname)) return [];
-            const base = original.pathname.replace(/_(?:\\d{3,4}|max|org|og)(?=\\.(?:jpe?g|png|webp)$)/i, "");
+            if (!/static\.qobuz\.com$/i.test(original.hostname) ||
+                !/\/images\/covers\//i.test(original.pathname)) return [];
+            const extension = original.pathname.match(/(\.(?:jpe?g|png|webp))$/i);
+            if (!extension) return [];
+            const base = original.pathname
+              .slice(0, -extension[1].length)
+              .replace(/_(?:\d{3,4}|max|org|og)$/i, "");
             const make = suffix => {
-              const u = new URL(original.href);
-              u.pathname = base + "_" + suffix + (base === original.pathname ? "" : original.pathname.slice(base.length));
-              return u.href;
+              const url = new URL(original.href);
+              url.pathname = base + "_" + suffix + extension[1];
+              return url.href;
             };
             return [...new Set([make("org"), make("max"), make("600"), original.href])];
           } catch (_) {
@@ -114,7 +118,7 @@
           }
         };
 
-        const probe = (url) => new Promise(resolve => {
+        const probe = url => new Promise(resolve => {
           const image = new Image();
           let finished = false;
           const done = result => {
@@ -135,7 +139,7 @@
         const upgrade = async node => {
           if (!node || !node.matches(selector)) return;
           const css = node.style.backgroundImage || getComputedStyle(node).backgroundImage;
-          const match = css && css.match(/url\\(["']?(https?:\\/\\/[^"')]+)["']?\\)/i);
+          const match = css && css.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
           if (!match) return;
           const source = match[1];
           if (node.dataset.qobuzCoverApplied === source || pending.has(node)) return;
@@ -146,7 +150,7 @@
           pending.delete(node);
           if (!node.isConnected || !node.matches(selector)) return;
           const best = results.sort((x,y) => (y.width*y.height)-(x.width*x.height))[0];
-          const current = results.find(x => x.url === source);
+          const current = results.find(result => result.url === source);
           if (!best || !current || best.width*best.height <= current.width*current.height) {
             node.dataset.qobuzCoverApplied = source;
             return;
