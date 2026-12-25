@@ -92,94 +92,49 @@
       window.__ENVIRONMENT__ = 'production';
     </script>
     <script>
-      // Resolve the highest-resolution Qobuz artwork for the expanded full-player cover.
-      (() => {
-        const selector = ".FullPlayer__cover .Cover__item";
-        const pending = new WeakMap();
+      // Patch the full-player cover source at runtime, avoiding a rewrite of the 7.6 MB vendor bundle.
+      (async () => {
+        try {
+          const response = await fetch("/bundle.js", { cache: "no-store" });
+          if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
+          let source = await response.text();
+          const original = 'covers:[P.release.image?.large??""]';
+          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"").replace(/_(?:600|800|1200)(?=\\.(?:jpe?g|png|webp)$)/i,"_org")]';
+          if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
+          source = source.replace(original, patched);
+          const script = document.createElement("script");
+          const objectUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+          script.src = objectUrl;
+          script.onload = () => URL.revokeObjectURL(objectUrl);
+          script.onerror = () => { URL.revokeObjectURL(objectUrl); console.error("[Qobuz artwork] Patched bundle failed to load"); };
+          document.body.appendChild(script);
 
-        const getCandidates = source => {
-          try {
-            const original = new URL(source);
-            if (!/static\.qobuz\.com$/i.test(original.hostname) ||
-                !/\/images\/covers\//i.test(original.pathname)) return [];
-            const extension = original.pathname.match(/(\.(?:jpe?g|png|webp))$/i);
-            if (!extension) return [];
-            const base = original.pathname
-              .slice(0, -extension[1].length)
-              .replace(/_(?:\d{3,4}|max|org|og)$/i, "");
-            const make = suffix => {
-              const url = new URL(original.href);
-              url.pathname = base + "_" + suffix + extension[1];
-              return url.href;
-            };
-            return [...new Set([make("org"), make("max"), make("600"), original.href])];
-          } catch (_) {
-            return [];
-          }
-        };
-
-        const probe = url => new Promise(resolve => {
-          const image = new Image();
-          let finished = false;
-          const done = result => {
-            if (finished) return;
-            finished = true;
-            clearTimeout(timer);
-            resolve(result);
+          const selector = ".FullPlayer__cover .Cover__item";
+          const applyFallback = node => {
+            if (!node || !node.matches(selector)) return;
+            const originalUrl = window.__qobuzOriginalFullCover;
+            const css = node.style.backgroundImage;
+            if (!originalUrl || !css || node.dataset.qobuzOrgFallback === originalUrl) return;
+            const orgUrl = originalUrl.replace(/_(?:600|800|1200)(?=\\.(?:jpe?g|png|webp)$)/i, "_org");
+            if (orgUrl !== originalUrl) {
+              node.style.backgroundImage = 'url("' + orgUrl + '"), url("' + originalUrl + '")';
+              node.dataset.qobuzOrgFallback = originalUrl;
+            }
           };
-          const timer = setTimeout(() => done(null), 7000);
-          image.onload = () => done({url, width:image.naturalWidth, height:image.naturalHeight});
-          image.onerror = () => done(null);
-          image.src = url;
-          if (image.complete && image.naturalWidth) {
-            done({url, width:image.naturalWidth, height:image.naturalHeight});
-          }
-        });
-
-        const upgrade = async node => {
-          if (!node || !node.matches(selector)) return;
-          const css = node.style.backgroundImage || getComputedStyle(node).backgroundImage;
-          const match = css && css.match(/url\(["']?(https?:\/\/[^"')]+)["']?\)/i);
-          if (!match) return;
-          const source = match[1];
-          if (node.dataset.qobuzCoverApplied === source || pending.has(node)) return;
-          const candidates = getCandidates(source);
-          if (candidates.length < 2) return;
-          pending.set(node, true);
-          const results = (await Promise.all(candidates.map(probe))).filter(Boolean);
-          pending.delete(node);
-          if (!node.isConnected || !node.matches(selector)) return;
-          const best = results.sort((x,y) => (y.width*y.height)-(x.width*x.height))[0];
-          const current = results.find(result => result.url === source);
-          if (!best || !current || best.width*best.height <= current.width*current.height) {
-            node.dataset.qobuzCoverApplied = source;
-            return;
-          }
-          node.style.backgroundImage = 'url("' + best.url + '")';
-          node.dataset.qobuzCoverApplied = best.url;
-        };
-
-        const scan = root => {
-          if (!root || root.nodeType !== 1) return;
-          if (root.matches(selector)) upgrade(root);
-          root.querySelectorAll?.(selector).forEach(upgrade);
-        };
-
-        const observer = new MutationObserver(records => {
-          for (const record of records) {
-            if (record.type === "attributes") scan(record.target);
-            else record.addedNodes.forEach(scan);
-          }
-        });
-        observer.observe(document.documentElement, {
-          subtree:true,
-          childList:true,
-          attributes:true,
-          attributeFilter:["style","class"]
-        });
-        scan(document.documentElement);
+          const observer = new MutationObserver(records => records.forEach(record => {
+            if (record.type === "attributes") applyFallback(record.target);
+            else record.addedNodes.forEach(root => {
+              if (root.nodeType !== 1) return;
+              applyFallback(root);
+              root.querySelectorAll?.(selector).forEach(applyFallback);
+            });
+          }));
+          observer.observe(document.documentElement, { subtree:true, childList:true, attributes:true, attributeFilter:["style"] });
+        } catch (error) {
+          console.error("[Qobuz artwork] Runtime patch failed", error);
+        }
       })();
     </script>
-    <script src="/bundle.js"></script>
+
   </body>
 </html>
