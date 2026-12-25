@@ -1,0 +1,13 @@
+{
+  "name": "Qobuz",
+  "version": "8.4.1-b001",
+  "main": "main-win32.js",
+  "description": "Qobuz",
+  "author": "Qobuz",
+  "homepage": "https://www.qobuz.com",
+  "dependencies": {
+    "@qobuz/qobuz-dwp-ui": "8.4.1-b002",
+    "castv2": "0.1.9",
+    "sqlite3": "5.1.7"
+  }
+}
