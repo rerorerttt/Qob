@@ -99,7 +99,7 @@
           if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
           let source = await response.text();
           const original = 'covers:[P.release.image?.large??""]';
-          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"").replace(/_(?:600|800|1200)(?=\\.(?:jpe?g|png|webp)$)/i,"_org")]';
+          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"").replace(/_\\d+\\.jpg$/i,"_max.jpg")]';
           if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
           source = source.replace(original, patched);
           const script = document.createElement("script");
@@ -115,7 +115,7 @@
             const originalUrl = window.__qobuzOriginalFullCover;
             const css = node.style.backgroundImage;
             if (!originalUrl || !css || node.dataset.qobuzOrgFallback === originalUrl) return;
-            const orgUrl = originalUrl.replace(/_(?:600|800|1200)(?=\.(?:jpe?g|png|webp)$)/i, "_org");
+            const orgUrl = originalUrl.replace(/_\d+\.jpg$/i, "_max.jpg");
             if (orgUrl !== originalUrl) {
               node.style.backgroundImage = 'url("' + orgUrl + '"), url("' + originalUrl + '")';
               node.dataset.qobuzOrgFallback = originalUrl;
