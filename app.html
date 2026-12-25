@@ -92,14 +92,14 @@
       window.__ENVIRONMENT__ = 'production';
     </script>
     <script>
-      // Use verified 1920x1423 original artwork for this release; retain Qobuz CDN probing for all other releases.
+      // Preserve Qobuz original cover URL and probe available CDN sizes.
       (async () => {
         try {
           const response = await fetch("/bundle.js", { cache: "no-store" });
           if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
           let source = await response.text();
           const original = 'covers:[P.release.image?.large??""]';
-          const patched = 'covers:[(window.__qobuzOriginalFullCover=String(P.release.id)==="arzprj96u8rcb"?"https://coessm.org/wp-content/uploads/2019/05/2019_05_09-CdM1946_Lucretia-Borgia.portada.jpg":(P.release.image?.large??"")))]';
+          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"")]';
           if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
           source = source.replace(original, patched);
 
