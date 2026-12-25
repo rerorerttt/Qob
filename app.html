@@ -99,7 +99,7 @@
           if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
           let source = await response.text();
           const original = 'covers:[P.release.image?.large??""]';
-          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"")]';
+          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"", (P.release.image?.large??"").replace(/_\\d+\\.jpg$/,"_max.jpg")||window.__qobuzOriginalFullCover)]';
           if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
           source = source.replace(original, patched);
 
