@@ -92,16 +92,17 @@
       window.__ENVIRONMENT__ = 'production';
     </script>
     <script>
-      // Patch the full-player cover source at runtime, avoiding a rewrite of the 7.6 MB vendor bundle.
+      // Keep Qobuz's original cover URL, then probe the available CDN sizes and use the largest real image.
       (async () => {
         try {
           const response = await fetch("/bundle.js", { cache: "no-store" });
           if (!response.ok) throw new Error("bundle.js HTTP " + response.status);
           let source = await response.text();
           const original = 'covers:[P.release.image?.large??""]';
-          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"").replace(/_\\d+\\.jpg$/i,"_max.jpg")]';
+          const patched = 'covers:[(window.__qobuzOriginalFullCover=P.release.image?.large??"")]';
           if (source.split(original).length !== 2) throw new Error("Full-player cover expression not found exactly once");
           source = source.replace(original, patched);
+
           const script = document.createElement("script");
           const objectUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
           script.src = objectUrl;
@@ -110,23 +111,78 @@
           document.body.appendChild(script);
 
           const selector = ".FullPlayer__cover .Cover__item";
-          const applyFallback = node => {
-            if (!node || !node.matches(selector)) return;
-            const originalUrl = window.__qobuzOriginalFullCover;
-            const css = node.style.backgroundImage;
-            if (!originalUrl || !css || node.dataset.qobuzOrgFallback === originalUrl) return;
-            const orgUrl = originalUrl.replace(/_\d+\.jpg$/i, "_max.jpg");
-            if (orgUrl !== originalUrl) {
-              node.style.backgroundImage = 'url("' + orgUrl + '"), url("' + originalUrl + '")';
-              node.dataset.qobuzOrgFallback = originalUrl;
+          const sizeSuffix = /_(?:\\d+|org|max|mega|extralarge|large)\\.(?:jpe?g|png|webp)$/i;
+          const checked = new WeakMap();
+
+          const probe = url => new Promise(resolve => {
+            const image = new Image();
+            const timeout = setTimeout(() => {
+              image.onload = image.onerror = null;
+              resolve(null);
+            }, 7000);
+            image.onload = () => {
+              clearTimeout(timeout);
+              resolve(image.naturalWidth >= 100 ? { url, width: image.naturalWidth, height: image.naturalHeight } : null);
+            };
+            image.onerror = () => {
+              clearTimeout(timeout);
+              resolve(null);
+            };
+            image.src = url;
+          });
+
+          const getCandidates = url => {
+            const match = url.match(sizeSuffix);
+            if (!match) return [url];
+            const base = url.slice(0, -match[0].length);
+            return [...new Set([
+              base + "_org.jpg",
+              base + "_max.jpg",
+              base + "_600.jpg",
+              url
+            ])];
+          };
+
+          const applyBest = (node, sourceUrl, bestUrl) => {
+            if (!node.isConnected || node.dataset.qobuzArtworkSource !== sourceUrl) return;
+            node.dataset.qobuzBestImage = bestUrl;
+            if (!node.style.backgroundImage.includes(bestUrl)) {
+              node.style.backgroundImage = 'url("' + bestUrl + '")';
             }
           };
+
+          const applyArtwork = node => {
+            if (!node || !node.matches(selector)) return;
+            const sourceUrl = window.__qobuzOriginalFullCover;
+            if (!sourceUrl) return;
+
+            if (node.dataset.qobuzArtworkSource !== sourceUrl) {
+              node.dataset.qobuzArtworkSource = sourceUrl;
+              node.dataset.qobuzBestImage = "";
+              const candidates = getCandidates(sourceUrl);
+              if (!checked.has(sourceUrl)) {
+                const task = Promise.all(candidates.map(probe)).then(results => {
+                  const valid = results.filter(Boolean).sort((a, b) => b.width - a.width);
+                  return valid[0] || { url: sourceUrl, width: 0 };
+                });
+                checked.set(sourceUrl, task);
+              }
+              checked.get(sourceUrl).then(best => applyBest(node, sourceUrl, best.url));
+              return;
+            }
+
+            const bestUrl = node.dataset.qobuzBestImage;
+            if (bestUrl && !node.style.backgroundImage.includes(bestUrl)) {
+              node.style.backgroundImage = 'url("' + bestUrl + '")';
+            }
+          };
+
           const observer = new MutationObserver(records => records.forEach(record => {
-            if (record.type === "attributes") applyFallback(record.target);
+            if (record.type === "attributes") applyArtwork(record.target);
             else record.addedNodes.forEach(root => {
               if (root.nodeType !== 1) return;
-              applyFallback(root);
-              root.querySelectorAll?.(selector).forEach(applyFallback);
+              applyArtwork(root);
+              root.querySelectorAll?.(selector).forEach(applyArtwork);
             });
           }));
           observer.observe(document.documentElement, { subtree:true, childList:true, attributes:true, attributeFilter:["style"] });
