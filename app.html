@@ -111,8 +111,8 @@
           document.body.appendChild(script);
 
           const selector = ".FullPlayer__cover .Cover__item";
-          const sizeSuffix = /_(?:\\d+|org|max|mega|extralarge|large)\\.(?:jpe?g|png|webp)$/i;
-          const checked = new WeakMap();
+          const sizeSuffix = /_(?:\d+|org|max|mega|extralarge|large)\.(?:jpe?g|png|webp)$/i;
+          const checked = new Map();
 
           const probe = url => new Promise(resolve => {
             const image = new Image();
